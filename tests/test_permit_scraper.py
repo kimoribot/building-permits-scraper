@@ -13,6 +13,7 @@ from permit_scraper.cities import CITIES
 from permit_scraper.ingest import ingest_city, open_db
 from permit_scraper.normalize import (
     classify_trade, is_publishable, normalize_austin, normalize_seattle,
+    normalize_denver,
 )
 from permit_scraper.query import export_csv, query
 
@@ -85,6 +86,27 @@ def test_normalize_seattle():
     assert rec["source_url"] is None
 
 
+def test_normalize_denver():
+    # Real-shape ArcGIS row: epoch-ms dates, fields wrapped by the caller,
+    # CONTRACTOR_NAME present in the raw feed and dropped here (privacy).
+    rec = normalize_denver({
+        "PERMIT_NUM": "2024BLD00789",
+        "DATE_ISSUED": 1765843200000,  # 2025-12-16
+        "ADDRESS": "2545 N Williams St",
+        "CLASS": "Residential Alteration",
+        "VALUATION": "45000",
+        "CONTRACTOR_NAME": "SOME CONTRACTOR LLC",  # must be dropped
+        "NEIGHBORHOOD": "LODO",
+    })
+    assert rec["permit_id"] == "2024BLD00789"
+    assert rec["issued"] == "2025-12-16"
+    assert rec["address"] == "2545 N WILLIAMS ST"
+    assert rec["zip"] is None  # layer has no postal ZIP; NEIGHBORHOOD is not one
+    assert rec["value_usd"] == 45000.0
+    assert "FeatureServer/316" in rec["source_url"]
+    assert all("CONTRACTOR" not in str(v).upper() for v in rec.values())
+
+
 def test_publishable_gate():
     ok = {"issued": "2026-12-01", "address": "A ST", "permit_id": "X"}
     assert is_publishable(ok)
@@ -127,6 +149,48 @@ def test_ingest_first_run_stores_and_sets_watermark():
         assert "updated_at > " in pages[-1].replace(":", "")
         n = conn.execute("SELECT COUNT(*) FROM permits").fetchone()[0]
         assert n == 2
+
+
+def test_ingest_denver_arcgis_offline():
+    # ArcGIS features arrive wrapped in "attributes"; watermark is the max
+    # issued date; first-run where-clause uses the SQL timestamp literal.
+    def _feat(n, day):
+        return {"attributes": {
+            "PERMIT_NUM": f"DN{n}",
+            "DATE_ISSUED": int(datetime(2026, 12, day, tzinfo=timezone.utc).timestamp() * 1000),
+            "ADDRESS": f"{100+n} ELYRIA ST",
+            "CLASS": "Solar Installation",
+            "VALUATION": 12000,
+        }}
+
+    with tempfile.TemporaryDirectory() as d:
+        conn = open_db(os.path.join(d, "p.db"))
+        pages = []
+
+        def fake_arcgis(conf, where, offset, limit):
+            pages.append((where, offset, limit))
+            return [_feat(1, 10), _feat(2, 12)] if offset == 0 else []
+
+        total, kept = ingest_city(conn, "denver", 30, NOW, fetch_arcgis=fake_arcgis)
+        assert (total, kept) == (2, 2)
+        assert "DATE_ISSUED > timestamp" in pages[0][0]
+        assert pages[0][2] == 1000  # FeatureServer page size
+        wm = conn.execute(
+            "SELECT last_updated_at FROM watermarks WHERE city='denver'"
+        ).fetchone()
+        assert wm == ("2026-12-12",)
+        row = conn.execute(
+            "SELECT trade, zip FROM permits WHERE permit_id='DN1'"
+        ).fetchone()
+        assert row == ("solar", None)
+
+        # second run: watermark minus 7-day overlap, still timestamp literal
+        def fake_arcgis2(conf, where, offset, limit):
+            pages.append((where, offset, limit))
+            return []
+
+        ingest_city(conn, "denver", 30, NOW, fetch_arcgis=fake_arcgis2)
+        assert "DATE_ISSUED > timestamp '2026-12-05" in pages[-1][0]
 
 
 def test_ingest_drops_unpublishable_rows():
@@ -189,7 +253,7 @@ def test_license_gate_registry():
     # Every registered city must carry a license note and an issue field.
     for city, conf in CITIES.items():
         assert conf["license"] and conf["attribution"] and conf["issue_field"]
-        assert city in ("austin", "seattle")  # only license-verified cities
+        assert city in ("austin", "seattle", "denver")  # only license-verified cities
 
 
 if __name__ == "__main__":

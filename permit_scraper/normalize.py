@@ -8,6 +8,7 @@ Privacy: contractor/applicant names and phone numbers present in some raw
 feeds are deliberately DROPPED here and must never reach a page or export.
 """
 import re
+from datetime import datetime, timezone
 
 TRADES = ["roofing", "solar", "hvac", "pool", "electrical"]
 
@@ -71,6 +72,16 @@ def _link(v):
     return v or None
 
 
+def _ems(v):
+    """ArcGIS epoch-milliseconds -> YYYY-MM-DD or None."""
+    if not v:
+        return None
+    try:
+        return datetime.fromtimestamp(int(v) / 1000, timezone.utc).strftime("%Y-%m-%d")
+    except (TypeError, ValueError, OSError):
+        return None
+
+
 def _clean(s):
     return re.sub(r"\s+", " ", str(s)).strip() if s else None
 
@@ -119,7 +130,33 @@ def normalize_seattle(row):
     }
 
 
-NORMALIZERS = {"austin": normalize_austin, "seattle": normalize_seattle}
+def normalize_denver(row):
+    """Denver ArcGIS row. CONTRACTOR_NAME is dropped here (privacy rule).
+
+    Scope: 2-9-unit residential construction permits. The layer has no ZIP
+    (NEIGHBORHOOD is not a postal ZIP) and no per-record permalink, so rows
+    link the layer endpoint itself — that IS the city's public endpoint.
+    """
+    issued = _ems(row.get("DATE_ISSUED"))
+    return {
+        "city": "denver",
+        "permit_id": _clean(row.get("PERMIT_NUM")),
+        "issued": issued,
+        "address": _addr(row.get("ADDRESS")),
+        "zip": None,
+        "work_type": _clean(row.get("CLASS")),
+        "trade": classify_trade(row.get("CLASS"), row.get("PERMIT_NUM")),
+        "value_usd": _money(row.get("VALUATION")),
+        "source_url": (
+            "https://services1.arcgis.com/zdB7qR0BtYrg0Xpl/arcgis/rest/"
+            "services/ODC_DEV_RESIDENTIALCONSTPERMIT_P/FeatureServer/316"
+        ),
+        "updated_at": f"{issued}T00:00:00" if issued else None,
+    }
+
+
+NORMALIZERS = {"austin": normalize_austin, "seattle": normalize_seattle,
+               "denver": normalize_denver}
 
 
 def is_publishable(rec):

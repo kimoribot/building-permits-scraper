@@ -65,29 +65,69 @@ def fetch_page(conf, where, offset, limit=50000):
         return json.loads(r.read().decode("utf-8"))
 
 
-def ingest_city(conn, city, lookback_days, now, fetch=fetch_page):
+def fetch_page_arcgis(conf, where, offset, limit=1000):
+    """ArcGIS FeatureServer paging. Returns the raw `features` list; each
+    feature wraps its fields in an `attributes` dict."""
+    params = {
+        "where": where,
+        "outFields": "*",
+        "outSR": "4326",
+        "orderByFields": "OBJECTID ASC",
+        "resultRecordCount": str(limit),
+        "resultOffset": str(offset),
+        "f": "json",
+    }
+    url = conf["endpoint"].rstrip("/") + "/query?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers=UA)
+    with urllib.request.urlopen(req, timeout=90) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    if "error" in data:
+        raise RuntimeError(f"arcgis query error for {conf['endpoint']}: {data['error']}")
+    return data.get("features", [])
+
+
+def _arcgis_where(field, date_str):
+    """ArcGIS date filter. Numeric epoch-ms comparisons are rejected by some
+    servers; the SQL timestamp literal works everywhere tested."""
+    return f"{field} > timestamp '{date_str} 00:00:00'"
+
+
+def ingest_city(conn, city, lookback_days, now, fetch=fetch_page, fetch_arcgis=fetch_page_arcgis):
     conf = CITIES[city]
     norm = NORMALIZERS[city]
+    arcgis = conf.get("arcgis", False)
+    page_limit = 1000 if arcgis else 50000
     row = conn.execute(
         "SELECT last_updated_at FROM watermarks WHERE city=?", (city,)
     ).fetchone()
-    if row:
+    if row and not arcgis:
         where = f":updated_at > '{row[0]}'"
+    elif row and arcgis:
+        # ArcGIS layers carry no :updated_at; watermark is the max issued
+        # date seen, re-queried with a 7-day overlap so late edits are
+        # re-pulled (INSERT OR REPLACE keeps it idempotent).
+        wm = datetime.strptime(row[0], "%Y-%m-%d") - timedelta(days=7)
+        where = _arcgis_where(conf["issue_field"], wm.strftime("%Y-%m-%d"))
     else:
         cut = (now - timedelta(days=lookback_days)).strftime("%Y-%m-%d")
-        where = f"{conf['issue_field']} >= '{cut}'"
+        if arcgis:
+            where = _arcgis_where(conf["issue_field"], cut)
+        else:
+            where = f"{conf['issue_field']} >= '{cut}'"
     total = kept = 0
     max_upd = row[0] if row else None
     offset = 0
     while True:
-        rows = fetch(conf, where, offset)
+        rows = fetch_arcgis(conf, where, offset, page_limit) if arcgis else fetch(conf, where, offset)
         if not rows:
             break
         for raw in rows:
             total += 1
+            if arcgis:
+                raw = raw.get("attributes", {})
             rec = norm(raw)
-            upd = raw.get(":updated_at")
-            if upd and (max_upd is None or upd > max_upd):
+            upd = rec.get("issued") if arcgis else raw.get(":updated_at")
+            if upd and (max_upd is None or str(upd) > str(max_upd)):
                 max_upd = upd
             if not is_publishable(rec):
                 continue
@@ -102,7 +142,7 @@ def ingest_city(conn, city, lookback_days, now, fetch=fetch_page):
                  rec["source_url"], rec["updated_at"],
                  now.strftime("%Y-%m-%dT%H:%M:%SZ")),
             )
-        if len(rows) < 50000:
+        if len(rows) < page_limit:
             break
         offset += len(rows)
     if max_upd:
