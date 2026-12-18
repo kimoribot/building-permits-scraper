@@ -4,6 +4,8 @@ Build your own local database of building permits from open city data. One comma
 
 > **Don't want to run anything?** [Symlink Permits Feed](https://permits.symlink.online) keeps the same data fresh for you — free 7-day pages per city and trade, and a filterable CSV feed of every permit in a metro for $29/mo. This repo is the DIY version; the feed is the "it just shows up" version.
 
+> **Just want the rows over HTTP?** Same data, no clone: `GET https://symlink.online/v1/permits/recent?metro=austin&trade=solar`. A free key (100 requests/day) comes back from `POST https://symlink.online/v1/keys/request` with `{"email":"you@example.com","purpose":"..."}`. Free tier returns the newest 200 matches per query; the $29/mo feed is every row as a filtered CSV, refreshed daily.
+
 ## What you get
 
 A SQLite file with one row per permit:
