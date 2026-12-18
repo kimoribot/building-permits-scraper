@@ -13,7 +13,7 @@ from permit_scraper.cities import CITIES
 from permit_scraper.ingest import ingest_city, open_db
 from permit_scraper.normalize import (
     classify_trade, is_publishable, normalize_austin, normalize_seattle,
-    normalize_denver,
+    normalize_denver, normalize_chicago,
 )
 from permit_scraper.query import export_csv, query
 
@@ -105,6 +105,34 @@ def test_normalize_denver():
     assert rec["value_usd"] == 45000.0
     assert "FeatureServer/316" in rec["source_url"]
     assert all("CONTRACTOR" not in str(v).upper() for v in rec.values())
+
+
+def test_normalize_chicago():
+    # Real-shape Socrata row: split street fields, reported_cost, permit_
+    # as the human id; contact_N_* owner/contractor names dropped (privacy).
+    rec = normalize_chicago({
+        "permit_": "BP-2026-0012345",
+        "id": "abc123internal",
+        "issue_date": "2026-12-15T00:00:00.000",
+        "street_number": "1234",
+        "street_direction": "N",
+        "street_name": "W STATE ST",
+        "work_type": "Electrical Work",
+        "permit_type": "Electrical",
+        "work_description": "install new service",
+        "reported_cost": "8500",
+        "contact_1_name": "SOME OWNER LLC",      # must be dropped
+        "contact_2_name": "SOME CONTRACTOR INC",  # must be dropped
+    })
+    assert rec["permit_id"] == "BP-2026-0012345"
+    assert rec["issued"] == "2026-12-15"
+    assert rec["address"] == "1234 N W STATE ST"
+    assert rec["zip"] is None  # no project ZIP; contact ZIPs are the contractor's
+    assert rec["trade"] == "electrical"
+    assert rec["value_usd"] == 8500.0
+    assert "ydr8-5enu" in rec["source_url"]
+    assert all("SOME OWNER" not in str(v) and "SOME CONTRACTOR" not in str(v)
+               for v in rec.values())
 
 
 def test_publishable_gate():
@@ -253,7 +281,11 @@ def test_license_gate_registry():
     # Every registered city must carry a license note and an issue field.
     for city, conf in CITIES.items():
         assert conf["license"] and conf["attribution"] and conf["issue_field"]
-        assert city in ("austin", "seattle", "denver")  # only license-verified cities
+        assert city in ("austin", "seattle", "denver", "chicago")  # only license-verified cities
+        if city == "chicago":
+            # Chicago's terms REQUIRE this disclaimer sentence verbatim on
+            # anything built from the data; it must ride in attribution.
+            assert "makes no claims as to the content, accuracy, timeliness" in conf["attribution"]
 
 
 if __name__ == "__main__":

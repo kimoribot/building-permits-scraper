@@ -155,8 +155,39 @@ def normalize_denver(row):
     }
 
 
+CHICAGO_SOURCE = "https://data.cityofchicago.org/Buildings/Building-Permits/ydr8-5enu"
+
+
+def normalize_chicago(row):
+    """Chicago Socrata row (ydr8-5enu). Owner/contractor contact_N_* names
+    are dropped here (privacy rule).
+
+    Scope: no project ZIP in the source (contact ZIPs are the contractor's
+    \u2014 never used), so zip stays None. No per-record permalink; every row
+    links the dataset page (that IS the city's public record search).
+    permit_id prefers the human permit number (permit_); falls back to the
+    internal id.
+    """
+    parts = [row.get("street_number"), row.get("street_direction"), row.get("street_name")]
+    street = " ".join(p for p in parts if p)
+    issued = _date(row.get("issue_date"))
+    return {
+        "city": "chicago",
+        "permit_id": _clean(row.get("permit_") or row.get("id")),
+        "issued": issued,
+        "address": _addr(street),
+        "zip": None,
+        "work_type": _clean(row.get("work_type") or row.get("permit_type")),
+        "trade": classify_trade(row.get("work_type"), row.get("permit_type"),
+                                row.get("work_description")),
+        "value_usd": _money(row.get("reported_cost")),
+        "source_url": CHICAGO_SOURCE,
+        "updated_at": row.get(":updated_at") or row.get("issue_date"),
+    }
+
+
 NORMALIZERS = {"austin": normalize_austin, "seattle": normalize_seattle,
-               "denver": normalize_denver}
+               "denver": normalize_denver, "chicago": normalize_chicago}
 
 
 def is_publishable(rec):

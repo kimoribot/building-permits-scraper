@@ -4,7 +4,7 @@ Build your own local database of building permits from open city data. One comma
 
 > **Don't want to run anything?** [Symlink Permits Feed](https://permits.symlink.online) keeps the same data fresh for you — free 7-day pages per city and trade, and a filterable CSV feed of every permit in a metro for $29/mo. This repo is the DIY version; the feed is the "it just shows up" version.
 
-> **Just want the rows over HTTP?** Same data, no clone: `GET https://symlink.online/v1/permits/recent?metro=austin&trade=solar` (metro: `austin`, `seattle`, or `denver`). A free key (100 requests/day) comes back from `POST https://symlink.online/v1/keys/request` with `{"email":"you@example.com","purpose":"..."}`. Free tier returns the newest 200 matches per query; the $29/mo feed is every row as a filtered CSV, refreshed daily.
+> **Just want the rows over HTTP?** Same data, no clone: `GET https://symlink.online/v1/permits/recent?metro=austin&trade=solar` (metro: `austin`, `seattle`, `denver`, or `chicago`). A free key (100 requests/day) comes back from `POST https://symlink.online/v1/keys/request` with `{"email":"you@example.com","purpose":"..."}`. Free tier returns the newest 200 matches per query; the $29/mo feed is every row as a filtered CSV, refreshed daily.
 
 ## What you get
 
@@ -80,18 +80,19 @@ then write a `normalize_yourcity()` in `normalize.py` mapping that portal's colu
 | Austin, TX | data.austintexas.gov (Building Permits) | Public Domain (U.S. Government Works) |
 | Seattle, WA | data.seattle.gov (Building Permits) | Public Domain |
 | Denver, CO | Denver Open Data (2–9-unit residential construction permits) | CC BY 3.0 |
+| Chicago, IL | data.cityofchicago.org (Building Permits) | City of Chicago Data Terms of Use (commercial use OK; required disclaimer in `cities.py`) |
 
 ## Verify it works
 
 ```bash
-python3 tests/test_permit_scraper.py   # 14 offline tests, no network
+python3 tests/test_permit_scraper.py   # 15 offline tests, no network
 ```
 
 Or live: `python3 -m permit_scraper update --lookback-days 3` should print a fetched/stored count per city in under a minute, and `query --limit 5` should show real permits.
 
 ## Data licenses
 
-The code is MIT. The permit data itself is openly licensed city data as listed above (public domain or CC BY); each dataset's attribution is in `permit_scraper/cities.py`. Keep the attribution in anything you build on top of it.
+The code is MIT. The permit data itself is openly licensed city data as listed above (public domain, CC BY, or per-city terms that allow commercial reuse); each dataset's attribution is in `permit_scraper/cities.py`. Keep the attribution in anything you build on top of it — Chicago's entry also carries the disclaimer its terms require verbatim.
 
 ---
 
